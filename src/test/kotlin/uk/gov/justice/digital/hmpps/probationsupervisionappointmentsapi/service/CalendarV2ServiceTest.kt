@@ -1,7 +1,9 @@
 package uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.service
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.sentry.Sentry
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -34,11 +36,14 @@ import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controll
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.exception.NotFoundException
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.NotificationMapping
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.NotificationMappingRepository
+import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.OutlookCalendarEventMapping
+import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.OutlookCalendarEventMappingRepository
 import uk.gov.service.notify.NotificationClient
 import uk.gov.service.notify.NotificationClientException
 import uk.gov.service.notify.SendSmsResponse
 import uk.gov.service.notify.Template
 import java.time.ZonedDateTime
+import java.util.Optional
 import java.util.UUID
 
 @ExtendWith(MockitoExtension::class)
@@ -57,6 +62,11 @@ class CalendarV2ServiceTest {
 
   @Mock
   private lateinit var domainEventService: DomainEventService
+
+  @Mock
+  private lateinit var outlookCalendarEventMappingRepository: OutlookCalendarEventMappingRepository
+
+  private val objectMapper = ObjectMapper()
 
   private lateinit var calendarV2Service: CalendarV2Service
 
@@ -86,6 +96,8 @@ class CalendarV2ServiceTest {
       telemetryService,
       smsTemplateResolverService,
       domainEventService,
+      outlookCalendarEventMappingRepository,
+      objectMapper,
     )
   }
 
@@ -96,7 +108,6 @@ class CalendarV2ServiceTest {
     val welshNotificationId = stubSms(SmsLanguage.WELSH, appointmentTypeCode)
 
     val request = eventRequest.copy(
-      recipients = emptyList(),
       smsEventRequest = smsEventRequest.copy(includeWelshTranslation = true, appointmentTypeCode = appointmentTypeCode),
     )
 
@@ -104,6 +115,19 @@ class CalendarV2ServiceTest {
 
     assertNull(result.id)
     assertEquals(SmsResponse(englishNotificationId, welshNotificationId), result.smsResponse)
+
+    val savedOutlookMapping = argumentCaptor<OutlookCalendarEventMapping>()
+    verify(outlookCalendarEventMappingRepository).save(savedOutlookMapping.capture())
+    with(savedOutlookMapping.firstValue) {
+      assertEquals(request.supervisionAppointmentUrn, supervisionAppointmentUrn)
+      assertEquals(objectMapper.writeValueAsString(request.recipients), recipients)
+      assertEquals(request.subject, subject)
+      assertEquals(request.message, message)
+      assertEquals(request.start.toInstant(), startDateTime)
+      assertEquals(request.durationInMinutes, durationInMinutes)
+      assertFalse(processed)
+    }
+
     verify(smsTemplateResolverService).getNewAppointmentTemplate(SmsLanguage.ENGLISH, appointmentTypeCode)
     verify(smsTemplateResolverService).getNewAppointmentTemplate(SmsLanguage.WELSH, appointmentTypeCode)
     val personalisation = argumentCaptor<Map<String, String>>()
@@ -156,7 +180,12 @@ class CalendarV2ServiceTest {
       "AppointmentInThePast",
       mapOf("supervisionAppointmentUrn" to pastRequest.supervisionAppointmentUrn),
     )
-    verifyNoInteractions(notificationClient, notificationMappingRepository, domainEventService)
+    verifyNoInteractions(
+      notificationClient,
+      notificationMappingRepository,
+      domainEventService,
+      outlookCalendarEventMappingRepository,
+    )
   }
 
   @Test
@@ -196,6 +225,52 @@ class CalendarV2ServiceTest {
     }
 
     assertEquals("SNS publication failed", thrown.message)
+  }
+
+  @Test
+  fun `should return early without publishing SNS or sending SMS when appointment is already processed`() {
+    val processedMapping = OutlookCalendarEventMapping(
+      supervisionAppointmentUrn = eventRequest.supervisionAppointmentUrn,
+      recipients = objectMapper.writeValueAsString(eventRequest.recipients),
+      subject = eventRequest.subject,
+      message = eventRequest.message,
+      startDateTime = eventRequest.start.toInstant(),
+      durationInMinutes = eventRequest.durationInMinutes,
+      processed = true,
+    )
+    whenever(outlookCalendarEventMappingRepository.findById(eventRequest.supervisionAppointmentUrn))
+      .thenReturn(Optional.of(processedMapping))
+
+    val result = calendarV2Service.sendEvent(eventRequest)
+
+    assertNull(result.id)
+    assertNull(result.smsResponse)
+    assertEquals(eventRequest.subject, result.subject)
+    verify(outlookCalendarEventMappingRepository, never()).save(any())
+    verifyNoInteractions(domainEventService, notificationClient, notificationMappingRepository, smsTemplateResolverService)
+  }
+
+  @Test
+  fun `should not re save mapping when unprocessed mapping already exists on retry`() {
+    val existingMapping = OutlookCalendarEventMapping(
+      supervisionAppointmentUrn = eventRequest.supervisionAppointmentUrn,
+      recipients = objectMapper.writeValueAsString(eventRequest.recipients),
+      subject = eventRequest.subject,
+      message = eventRequest.message,
+      startDateTime = eventRequest.start.toInstant(),
+      durationInMinutes = eventRequest.durationInMinutes,
+      processed = false,
+    )
+    whenever(outlookCalendarEventMappingRepository.findById(eventRequest.supervisionAppointmentUrn))
+      .thenReturn(Optional.of(existingMapping))
+    val requestWithoutSms = eventRequest.copy(smsEventRequest = null)
+
+    val result = calendarV2Service.sendEvent(requestWithoutSms)
+
+    assertNull(result.id)
+    assertNull(result.smsResponse)
+    verify(outlookCalendarEventMappingRepository, never()).save(any())
+    verify(domainEventService).buildAndPublishOutlookCalendarRequest(requestWithoutSms)
   }
 
   @ParameterizedTest

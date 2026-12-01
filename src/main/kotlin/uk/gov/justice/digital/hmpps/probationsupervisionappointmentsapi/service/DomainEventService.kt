@@ -33,18 +33,13 @@ class DomainEventService(
   )
 
   private fun buildOutlookCalendarRequestEvent(eventRequest: EventRequest) = HmppsDomainEvent(
-    eventType = "probation.appointment.outlook-calendar-requested",
-    description = "An Outlook calendar appointment has been requested",
+    eventType = "probation.appointment.outlook-calendar-reminder",
+    description = "An Outlook calendar appointment has been created",
     version = 1,
     detailUrl = null,
     personReference = eventRequest.smsEventRequest?.crn?.let { forCrn(it) },
     additionalInformation = mapOf(
       "supervisionAppointmentUrn" to eventRequest.supervisionAppointmentUrn,
-      "recipients" to eventRequest.recipients,
-      "subject" to eventRequest.subject,
-      "message" to eventRequest.message,
-      "start" to eventRequest.start.toString(),
-      "durationInMinutes" to eventRequest.durationInMinutes,
     ),
     occurredAt = ZonedDateTime.ofInstant(
       Clock.System.now().toJavaInstant(),

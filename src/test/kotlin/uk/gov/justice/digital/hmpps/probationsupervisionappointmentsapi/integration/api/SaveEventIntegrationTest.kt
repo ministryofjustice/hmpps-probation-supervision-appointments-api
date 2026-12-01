@@ -20,12 +20,16 @@ import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controll
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controller.model.response.SmsResponse
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integration.IntegrationTestBase
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integration.wiremock.MsGraphApiExtension.Companion.msGraph
+import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.OutlookCalendarEventMappingRepository
 import uk.gov.service.notify.NotificationClient
 import uk.gov.service.notify.SendSmsResponse
 import uk.gov.service.notify.Template
 import java.util.UUID
 
-class SaveEventIntegrationTest(@Autowired private val webListenerRegistry: WebListenerRegistry) : IntegrationTestBase() {
+class SaveEventIntegrationTest(
+  @Autowired private val webListenerRegistry: WebListenerRegistry,
+  @Autowired private val outlookCalendarEventMappingRepository: OutlookCalendarEventMappingRepository,
+) : IntegrationTestBase() {
 
   @MockitoBean
   lateinit var notificationTestClient: NotificationClient
@@ -171,6 +175,11 @@ class SaveEventIntegrationTest(@Autowired private val webListenerRegistry: WebLi
     )
     assertNull(deliusOutlookMappingRepository.findBySupervisionAppointmentUrn(supervisionAppointmentUrn))
     msGraph.verify(0, anyRequestedFor(urlMatching(".*")))
+    val savedEventMapping = outlookCalendarEventMappingRepository.findById(supervisionAppointmentUrn).orElseThrow()
+    assertEquals("3 Way Meeting (Non NS) with Jon Smith", savedEventMapping.subject)
+    assertEquals("Meeting with Jon", savedEventMapping.message)
+    assertEquals(30L, savedEventMapping.durationInMinutes)
+    assertEquals(false, savedEventMapping.processed)
   }
 
   @Test

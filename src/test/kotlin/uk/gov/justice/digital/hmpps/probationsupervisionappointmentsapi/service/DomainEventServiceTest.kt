@@ -100,19 +100,14 @@ class DomainEventServiceTest {
     verify(domainEventPublisher).publish(eventCaptor.capture(), eq("outlookCalendarRequestEventSent"))
 
     val event = eventCaptor.firstValue
-    assertEquals("probation.appointment.outlook-calendar-requested", event.eventType)
-    assertEquals("An Outlook calendar appointment has been requested", event.description)
+    assertEquals("probation.appointment.outlook-calendar-reminder", event.eventType)
+    assertEquals("An Outlook calendar appointment has been created", event.description)
     assertEquals(1, event.version)
     assertNull(event.detailUrl)
     assertEquals(listOf(PersonReference.PersonIdentifier("CRN", "X12345")), event.personReference?.identifiers)
     assertEquals(
       mapOf(
         "supervisionAppointmentUrn" to eventRequest.supervisionAppointmentUrn,
-        "recipients" to eventRequest.recipients,
-        "subject" to eventRequest.subject,
-        "message" to eventRequest.message,
-        "start" to eventRequest.start.toString(),
-        "durationInMinutes" to eventRequest.durationInMinutes,
       ),
       event.additionalInformation,
     )

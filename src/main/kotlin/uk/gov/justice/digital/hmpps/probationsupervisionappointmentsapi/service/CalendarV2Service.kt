@@ -1,6 +1,7 @@
 package uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.service
-
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.sentry.Sentry
+import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.config.SmsLanguage
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controller.model.request.AppointmentType
@@ -10,6 +11,8 @@ import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controll
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controller.model.response.SmsResponse
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.NotificationMapping
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.NotificationMappingRepository
+import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.OutlookCalendarEventMapping
+import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.OutlookCalendarEventMappingRepository
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.service.SmsUtil.Companion.APPOINTMENT_DATE
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.service.SmsUtil.Companion.APPOINTMENT_TIME
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.service.SmsUtil.Companion.APPOINTMENT_TYPE
@@ -27,6 +30,8 @@ class CalendarV2Service(
   private val telemetryService: TelemetryService,
   private val templateResolverService: SmsTemplateResolverService,
   private val domainEventService: DomainEventService,
+  private val outlookCalendarEventMappingRepository: OutlookCalendarEventMappingRepository,
+  private val objectMapper: ObjectMapper,
 ) {
   fun sendEvent(eventRequest: EventRequest): EventResponse {
     val response = EventResponse(
@@ -45,6 +50,24 @@ class CalendarV2Service(
       return response
     }
 
+    val existingMapping = outlookCalendarEventMappingRepository.findByIdOrNull(eventRequest.supervisionAppointmentUrn)
+    if (existingMapping?.processed == true) {
+      return response
+    }
+
+    if (existingMapping == null) {
+      outlookCalendarEventMappingRepository.save(
+        OutlookCalendarEventMapping(
+          supervisionAppointmentUrn = eventRequest.supervisionAppointmentUrn,
+          recipients = objectMapper.writeValueAsString(eventRequest.recipients),
+          subject = eventRequest.subject,
+          message = eventRequest.message,
+          startDateTime = eventRequest.start.toInstant(),
+          durationInMinutes = eventRequest.durationInMinutes,
+          processed = false,
+        ),
+      )
+    }
     domainEventService.buildAndPublishOutlookCalendarRequest(eventRequest)
     val smsResponse = sendSMSNotification(eventRequest)
     return response.copy(smsResponse = smsResponse)

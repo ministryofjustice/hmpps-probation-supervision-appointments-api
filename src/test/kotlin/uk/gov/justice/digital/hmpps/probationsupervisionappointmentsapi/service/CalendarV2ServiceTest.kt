@@ -13,6 +13,7 @@ import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.mockito.Mock
+import org.mockito.Mockito.lenient
 import org.mockito.Mockito.mockStatic
 import org.mockito.junit.jupiter.MockitoExtension
 import org.mockito.kotlin.any
@@ -28,6 +29,7 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import org.springframework.dao.DataAccessResourceFailureException
+import org.springframework.dao.DataIntegrityViolationException
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.config.SmsLanguage
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controller.model.request.EventRequest
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controller.model.request.Recipient
@@ -90,6 +92,9 @@ class CalendarV2ServiceTest {
 
   @BeforeEach
   fun setup() {
+    lenient().whenever(outlookCalendarEventMappingRepository.findById(any())).thenReturn(Optional.empty())
+    lenient().doAnswer { it.getArgument<OutlookCalendarEventMapping>(0) }
+      .whenever(outlookCalendarEventMappingRepository).save(any())
     calendarV2Service = CalendarV2Service(
       notificationMappingRepository,
       notificationClient,
@@ -270,6 +275,31 @@ class CalendarV2ServiceTest {
     assertNull(result.id)
     assertNull(result.smsResponse)
     verify(outlookCalendarEventMappingRepository, never()).save(any())
+    verify(domainEventService).buildAndPublishOutlookCalendarRequest(requestWithoutSms)
+  }
+
+  @Test
+  fun `should handle concurrent insert race by re-reading existing mapping`() {
+    val concurrentMapping = OutlookCalendarEventMapping(
+      supervisionAppointmentUrn = eventRequest.supervisionAppointmentUrn,
+      recipients = objectMapper.writeValueAsString(eventRequest.recipients),
+      subject = eventRequest.subject,
+      message = eventRequest.message,
+      startDateTime = eventRequest.start.toInstant(),
+      durationInMinutes = eventRequest.durationInMinutes,
+      processed = false,
+    )
+    whenever(outlookCalendarEventMappingRepository.findById(eventRequest.supervisionAppointmentUrn))
+      .thenReturn(Optional.empty())
+      .thenReturn(Optional.of(concurrentMapping))
+    whenever(outlookCalendarEventMappingRepository.save(any<OutlookCalendarEventMapping>()))
+      .thenThrow(DataIntegrityViolationException("Duplicate key"))
+    val requestWithoutSms = eventRequest.copy(smsEventRequest = null)
+
+    val result = calendarV2Service.sendEvent(requestWithoutSms)
+
+    assertNull(result.id)
+    assertNull(result.smsResponse)
     verify(domainEventService).buildAndPublishOutlookCalendarRequest(requestWithoutSms)
   }
 

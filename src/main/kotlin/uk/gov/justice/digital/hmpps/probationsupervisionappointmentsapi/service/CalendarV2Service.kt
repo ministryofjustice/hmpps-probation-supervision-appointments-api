@@ -51,7 +51,7 @@ class CalendarV2Service(
       return response
     }
 
-    var existingMapping = outlookCalendarEventMappingRepository.findByIdOrNull(eventRequest.supervisionAppointmentUrn)
+    val existingMapping = outlookCalendarEventMappingRepository.findByIdOrNull(eventRequest.supervisionAppointmentUrn)
     if (existingMapping?.processed == true) {
       return response
     }
@@ -70,11 +70,9 @@ class CalendarV2Service(
           ),
         )
       } catch (e: DataIntegrityViolationException) {
-        existingMapping = outlookCalendarEventMappingRepository.findByIdOrNull(eventRequest.supervisionAppointmentUrn)
+        outlookCalendarEventMappingRepository.findByIdOrNull(eventRequest.supervisionAppointmentUrn)
           ?: throw e
-        if (existingMapping.processed) {
-          return response
-        }
+        return response
       }
     }
     domainEventService.buildAndPublishOutlookCalendarRequest(eventRequest)

@@ -279,7 +279,7 @@ class CalendarV2ServiceTest {
   }
 
   @Test
-  fun `should handle concurrent insert race by re-reading existing mapping`() {
+  fun `should not publish SNS or send SMS on duplicate insert`() {
     val concurrentMapping = OutlookCalendarEventMapping(
       supervisionAppointmentUrn = eventRequest.supervisionAppointmentUrn,
       recipients = objectMapper.writeValueAsString(eventRequest.recipients),
@@ -294,13 +294,28 @@ class CalendarV2ServiceTest {
       .thenReturn(Optional.of(concurrentMapping))
     whenever(outlookCalendarEventMappingRepository.save(any<OutlookCalendarEventMapping>()))
       .thenThrow(DataIntegrityViolationException("Duplicate key"))
-    val requestWithoutSms = eventRequest.copy(smsEventRequest = null)
 
-    val result = calendarV2Service.sendEvent(requestWithoutSms)
+    val result = calendarV2Service.sendEvent(eventRequest)
 
     assertNull(result.id)
     assertNull(result.smsResponse)
-    verify(domainEventService).buildAndPublishOutlookCalendarRequest(requestWithoutSms)
+    assertEquals(eventRequest.subject, result.subject)
+    verifyNoInteractions(domainEventService, notificationClient, notificationMappingRepository, smsTemplateResolverService)
+  }
+
+  @Test
+  fun `should rethrow DataIntegrityViolationException when mapping does not exist after failed save`() {
+    whenever(outlookCalendarEventMappingRepository.findById(eventRequest.supervisionAppointmentUrn))
+      .thenReturn(Optional.empty())
+      .thenReturn(Optional.empty())
+    whenever(outlookCalendarEventMappingRepository.save(any<OutlookCalendarEventMapping>()))
+      .thenThrow(DataIntegrityViolationException("Constraint violation"))
+
+    assertThrows<DataIntegrityViolationException> {
+      calendarV2Service.sendEvent(eventRequest)
+    }
+
+    verifyNoInteractions(domainEventService, notificationClient, notificationMappingRepository, smsTemplateResolverService)
   }
 
   @ParameterizedTest

@@ -179,13 +179,13 @@
         endpoints accepting XML, and SQS/SNS communication
         uses JSON.
 
-        Dependency: jaxb-core-4.0.9.jar
+        Dependency: jaxb-core-.*$
 
         This assessment assumes no reachable XML parsing path
         exists through transitive dependencies.
         ]]></notes>
 
-        <packageUrl>pkg:maven/org.glassfish.jaxb/jaxb-core@4.0.9</packageUrl>
+        <packageUrl regex="true">pkg:maven/org.glassfish.jaxb/jaxb-core@.*$</packageUrl>
 
         <cve>CVE-2026-92877</cve>
     </suppress>

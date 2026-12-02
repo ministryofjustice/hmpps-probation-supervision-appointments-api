@@ -29,7 +29,6 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import org.springframework.dao.DataAccessResourceFailureException
-import org.springframework.dao.DataIntegrityViolationException
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.config.SmsLanguage
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controller.model.request.EventRequest
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controller.model.request.Recipient
@@ -45,7 +44,6 @@ import uk.gov.service.notify.NotificationClientException
 import uk.gov.service.notify.SendSmsResponse
 import uk.gov.service.notify.Template
 import java.time.ZonedDateTime
-import java.util.Optional
 import java.util.UUID
 
 @ExtendWith(MockitoExtension::class)
@@ -92,7 +90,6 @@ class CalendarV2ServiceTest {
 
   @BeforeEach
   fun setup() {
-    lenient().whenever(outlookCalendarEventMappingRepository.findById(any())).thenReturn(Optional.empty())
     lenient().doAnswer { it.getArgument<OutlookCalendarEventMapping>(0) }
       .whenever(outlookCalendarEventMappingRepository).save(any())
     calendarV2Service = CalendarV2Service(
@@ -230,92 +227,6 @@ class CalendarV2ServiceTest {
     }
 
     assertEquals("SNS publication failed", thrown.message)
-  }
-
-  @Test
-  fun `should return early without publishing SNS or sending SMS when appointment is already processed`() {
-    val processedMapping = OutlookCalendarEventMapping(
-      supervisionAppointmentUrn = eventRequest.supervisionAppointmentUrn,
-      recipients = objectMapper.writeValueAsString(eventRequest.recipients),
-      subject = eventRequest.subject,
-      message = eventRequest.message,
-      startDateTime = eventRequest.start.toInstant(),
-      durationInMinutes = eventRequest.durationInMinutes,
-      processed = true,
-    )
-    whenever(outlookCalendarEventMappingRepository.findById(eventRequest.supervisionAppointmentUrn))
-      .thenReturn(Optional.of(processedMapping))
-
-    val result = calendarV2Service.sendEvent(eventRequest)
-
-    assertNull(result.id)
-    assertNull(result.smsResponse)
-    assertEquals(eventRequest.subject, result.subject)
-    verify(outlookCalendarEventMappingRepository, never()).save(any())
-    verifyNoInteractions(domainEventService, notificationClient, notificationMappingRepository, smsTemplateResolverService)
-  }
-
-  @Test
-  fun `should not re save mapping when unprocessed mapping already exists on retry`() {
-    val existingMapping = OutlookCalendarEventMapping(
-      supervisionAppointmentUrn = eventRequest.supervisionAppointmentUrn,
-      recipients = objectMapper.writeValueAsString(eventRequest.recipients),
-      subject = eventRequest.subject,
-      message = eventRequest.message,
-      startDateTime = eventRequest.start.toInstant(),
-      durationInMinutes = eventRequest.durationInMinutes,
-      processed = false,
-    )
-    whenever(outlookCalendarEventMappingRepository.findById(eventRequest.supervisionAppointmentUrn))
-      .thenReturn(Optional.of(existingMapping))
-    val requestWithoutSms = eventRequest.copy(smsEventRequest = null)
-
-    val result = calendarV2Service.sendEvent(requestWithoutSms)
-
-    assertNull(result.id)
-    assertNull(result.smsResponse)
-    verify(outlookCalendarEventMappingRepository, never()).save(any())
-    verify(domainEventService).buildAndPublishOutlookCalendarRequest(requestWithoutSms)
-  }
-
-  @Test
-  fun `should not publish SNS or send SMS on duplicate insert`() {
-    val concurrentMapping = OutlookCalendarEventMapping(
-      supervisionAppointmentUrn = eventRequest.supervisionAppointmentUrn,
-      recipients = objectMapper.writeValueAsString(eventRequest.recipients),
-      subject = eventRequest.subject,
-      message = eventRequest.message,
-      startDateTime = eventRequest.start.toInstant(),
-      durationInMinutes = eventRequest.durationInMinutes,
-      processed = false,
-    )
-    whenever(outlookCalendarEventMappingRepository.findById(eventRequest.supervisionAppointmentUrn))
-      .thenReturn(Optional.empty())
-      .thenReturn(Optional.of(concurrentMapping))
-    whenever(outlookCalendarEventMappingRepository.save(any<OutlookCalendarEventMapping>()))
-      .thenThrow(DataIntegrityViolationException("Duplicate key"))
-
-    val result = calendarV2Service.sendEvent(eventRequest)
-
-    assertNull(result.id)
-    assertNull(result.smsResponse)
-    assertEquals(eventRequest.subject, result.subject)
-    verifyNoInteractions(domainEventService, notificationClient, notificationMappingRepository, smsTemplateResolverService)
-  }
-
-  @Test
-  fun `should rethrow DataIntegrityViolationException when mapping does not exist after failed save`() {
-    whenever(outlookCalendarEventMappingRepository.findById(eventRequest.supervisionAppointmentUrn))
-      .thenReturn(Optional.empty())
-      .thenReturn(Optional.empty())
-    whenever(outlookCalendarEventMappingRepository.save(any<OutlookCalendarEventMapping>()))
-      .thenThrow(DataIntegrityViolationException("Constraint violation"))
-
-    assertThrows<DataIntegrityViolationException> {
-      calendarV2Service.sendEvent(eventRequest)
-    }
-
-    verifyNoInteractions(domainEventService, notificationClient, notificationMappingRepository, smsTemplateResolverService)
   }
 
   @ParameterizedTest

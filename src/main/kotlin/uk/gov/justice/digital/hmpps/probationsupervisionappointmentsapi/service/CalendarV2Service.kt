@@ -1,8 +1,6 @@
 package uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.service
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.sentry.Sentry
-import org.springframework.dao.DataIntegrityViolationException
-import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.config.SmsLanguage
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controller.model.request.AppointmentType
@@ -51,30 +49,18 @@ class CalendarV2Service(
       return response
     }
 
-    val existingMapping = outlookCalendarEventMappingRepository.findByIdOrNull(eventRequest.supervisionAppointmentUrn)
-    if (existingMapping?.processed == true) {
-      return response
-    }
+    outlookCalendarEventMappingRepository.save(
+      OutlookCalendarEventMapping(
+        supervisionAppointmentUrn = eventRequest.supervisionAppointmentUrn,
+        recipients = objectMapper.writeValueAsString(eventRequest.recipients),
+        subject = eventRequest.subject,
+        message = eventRequest.message,
+        startDateTime = eventRequest.start.toInstant(),
+        durationInMinutes = eventRequest.durationInMinutes,
+        processed = false,
+      ),
+    )
 
-    if (existingMapping == null) {
-      try {
-        outlookCalendarEventMappingRepository.save(
-          OutlookCalendarEventMapping(
-            supervisionAppointmentUrn = eventRequest.supervisionAppointmentUrn,
-            recipients = objectMapper.writeValueAsString(eventRequest.recipients),
-            subject = eventRequest.subject,
-            message = eventRequest.message,
-            startDateTime = eventRequest.start.toInstant(),
-            durationInMinutes = eventRequest.durationInMinutes,
-            processed = false,
-          ),
-        )
-      } catch (e: DataIntegrityViolationException) {
-        outlookCalendarEventMappingRepository.findByIdOrNull(eventRequest.supervisionAppointmentUrn)
-          ?: throw e
-        return response
-      }
-    }
     domainEventService.buildAndPublishOutlookCalendarRequest(eventRequest)
     val smsResponse = sendSMSNotification(eventRequest)
     return response.copy(smsResponse = smsResponse)

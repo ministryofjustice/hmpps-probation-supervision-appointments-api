@@ -185,7 +185,7 @@
         exists through transitive dependencies.
         ]]></notes>
 
-        <packageUrl>pkg:maven/org.glassfish.jaxb/jaxb-core@.*$</packageUrl>
+        <packageUrl regex="true">pkg:maven/org.glassfish.jaxb/jaxb-core@.*$</packageUrl>
 
         <cve>CVE-2026-92877</cve>
     </suppress>

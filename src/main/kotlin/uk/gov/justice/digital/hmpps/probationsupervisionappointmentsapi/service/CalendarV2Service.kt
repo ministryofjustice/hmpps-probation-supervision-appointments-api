@@ -34,7 +34,7 @@ class CalendarV2Service(
   private val objectMapper: ObjectMapper,
 ) {
 
-  @Transactional
+  @Transactional(rollbackFor = [Exception::class])
   fun sendEvent(eventRequest: EventRequest): EventResponse {
     val response = EventResponse(
       id = null,

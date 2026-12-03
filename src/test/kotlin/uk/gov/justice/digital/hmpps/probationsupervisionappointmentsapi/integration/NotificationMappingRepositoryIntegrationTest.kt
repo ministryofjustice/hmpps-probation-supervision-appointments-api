@@ -86,6 +86,34 @@ class NotificationMappingRepositoryIntegrationTest : IntegrationTestBase() {
     assertEquals("X123456", notificationMappingRepository.findByNotificationId(notificationId)?.crn)
   }
 
+  // Proves: findUnresolved excludes final statuses and picks never-checked rows before previously
+  // checked pending rows, so pending cases cannot hog the polling batch.
+  @Test
+  fun `findUnresolved returns never-checked rows before previously checked pending rows and excludes final ones`() {
+    notificationMappingRepository.deleteAll()
+    fun save(status: String?, statusUpdatedAt: Instant?) = notificationMappingRepository.save(
+      NotificationMapping(
+        deliusExternalReference = "delius-ref-order",
+        notificationId = UUID.randomUUID(),
+        templateId = UUID.randomUUID(),
+        message = "body",
+        status = status,
+        statusUpdatedAt = statusUpdatedAt,
+      ),
+    )
+
+    val checkedPending = save("sending", Instant.now().minusSeconds(3600))
+    save("delivered", Instant.now().minusSeconds(60))
+    val newFirst = save(null, null)
+    val newSecond = save("created", null)
+
+    val limited = notificationMappingRepository.findUnresolved(limit = 2)
+    assertEquals(listOf(newFirst.id, newSecond.id), limited.map { it.id })
+
+    val all = notificationMappingRepository.findUnresolved(limit = 10)
+    assertEquals(listOf(newFirst.id, newSecond.id, checkedPending.id), all.map { it.id })
+  }
+
   // Proves: markContactEventPublished is an atomic "claim" - only the first caller for a given
   // notification can successfully flip the column from NULL, guarding against the send-time and
   // delivery-time paths both publishing a contact event when the feature flag flips in between.

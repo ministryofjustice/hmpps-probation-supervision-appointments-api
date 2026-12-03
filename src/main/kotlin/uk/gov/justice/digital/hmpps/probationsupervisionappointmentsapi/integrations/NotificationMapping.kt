@@ -68,7 +68,7 @@ interface NotificationMappingRepository : JpaRepository<NotificationMapping, Lon
   // Finds notifications that are still pending or have no recorded status.
   // These remain eligible for status checks until a final status is recorded.
   @Query(
-    "SELECT n FROM NotificationMapping n WHERE n.status IS NULL OR n.status IN :pendingStatuses ORDER BY n.createdAt ASC LIMIT :limit",
+    "SELECT n FROM NotificationMapping n WHERE n.status IS NULL OR n.status IN :pendingStatuses ORDER BY n.statusUpdatedAt ASC NULLS FIRST, n.createdAt ASC, n.id ASC LIMIT :limit",
   )
   fun findUnresolved(
     @Param("pendingStatuses") pendingStatuses: Collection<String> = PENDING_NOTIFY_STATUSES,

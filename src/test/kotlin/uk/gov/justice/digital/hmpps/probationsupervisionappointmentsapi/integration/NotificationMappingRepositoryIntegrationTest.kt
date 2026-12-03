@@ -104,6 +104,8 @@ class NotificationMappingRepositoryIntegrationTest : IntegrationTestBase() {
 
     val checkedPending = save("sending", Instant.now().minusSeconds(3600))
     save("delivered", Instant.now().minusSeconds(60))
+    // Saved after checkedPending (later createdAt) but checked longer ago, so it must sort first.
+    val olderChecked = save("pending", Instant.now().minusSeconds(7200))
     val newFirst = save(null, null)
     val newSecond = save("created", null)
 
@@ -111,7 +113,7 @@ class NotificationMappingRepositoryIntegrationTest : IntegrationTestBase() {
     assertEquals(listOf(newFirst.id, newSecond.id), limited.map { it.id })
 
     val all = notificationMappingRepository.findUnresolved(limit = 10)
-    assertEquals(listOf(newFirst.id, newSecond.id, checkedPending.id), all.map { it.id })
+    assertEquals(listOf(newFirst.id, newSecond.id, olderChecked.id, checkedPending.id), all.map { it.id })
   }
 
   // Proves: markContactEventPublished is an atomic "claim" - only the first caller for a given

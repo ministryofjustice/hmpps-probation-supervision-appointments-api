@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.any
+import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -16,15 +17,18 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.web.server.servlet.WebListenerRegistry
 import org.springframework.http.MediaType
 import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controller.model.response.EventResponse
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controller.model.response.SmsResponse
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integration.IntegrationTestBase
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integration.wiremock.MsGraphApiExtension.Companion.msGraph
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.OutlookCalendarEventMappingRepository
+import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.service.DomainEventService
 import uk.gov.service.notify.NotificationClient
 import uk.gov.service.notify.SendSmsResponse
 import uk.gov.service.notify.Template
 import java.util.UUID
+import org.mockito.kotlin.any as ktAny
 
 class SaveEventIntegrationTest(
   @Autowired private val webListenerRegistry: WebListenerRegistry,
@@ -35,6 +39,9 @@ class SaveEventIntegrationTest(
   lateinit var notificationTestClient: NotificationClient
   lateinit var templateId: String
   lateinit var notificationId: String
+
+  @MockitoSpyBean
+  lateinit var domainEventService: DomainEventService
 
   @BeforeEach
   fun setup() {
@@ -180,6 +187,26 @@ class SaveEventIntegrationTest(
     assertEquals("Meeting with Jon", savedEventMapping.message)
     assertEquals(30L, savedEventMapping.durationInMinutes)
     assertEquals(false, savedEventMapping.processed)
+  }
+
+  @Test
+  fun `rolls back outlook calendar event mapping when SNS publication fails`() {
+    val supervisionAppointmentUrn = "urn:uk:gov:hmpps:manage-supervision-service:appointment:${UUID.randomUUID()}"
+    val requestBody = v2EventRequest("2044-09-16T10:00Z", supervisionAppointmentUrn)
+
+    doThrow(RuntimeException("SNS publication failed"))
+      .whenever(domainEventService)
+      .buildAndPublishOutlookCalendarRequest(ktAny())
+
+    webTestClient.post().uri("/v2/calendar/event")
+      .headers(setAuthorisation())
+      .contentType(MediaType.APPLICATION_JSON)
+      .bodyValue(requestBody)
+      .exchange()
+      .expectStatus().is5xxServerError
+
+    assertNull(outlookCalendarEventMappingRepository.findBySupervisionAppointmentUrn(supervisionAppointmentUrn))
+    verify(notificationTestClient, never()).sendSms(any(), any(), any(), any())
   }
 
   @Test

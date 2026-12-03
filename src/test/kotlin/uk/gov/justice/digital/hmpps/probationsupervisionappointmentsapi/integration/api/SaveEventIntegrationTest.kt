@@ -175,7 +175,7 @@ class SaveEventIntegrationTest(
     )
     assertNull(deliusOutlookMappingRepository.findBySupervisionAppointmentUrn(supervisionAppointmentUrn))
     msGraph.verify(0, anyRequestedFor(urlMatching(".*")))
-    val savedEventMapping = outlookCalendarEventMappingRepository.findById(supervisionAppointmentUrn).orElseThrow()
+    val savedEventMapping = outlookCalendarEventMappingRepository.findBySupervisionAppointmentUrn(supervisionAppointmentUrn)!!
     assertEquals("3 Way Meeting (Non NS) with Jon Smith", savedEventMapping.subject)
     assertEquals("Meeting with Jon", savedEventMapping.message)
     assertEquals(30L, savedEventMapping.durationInMinutes)

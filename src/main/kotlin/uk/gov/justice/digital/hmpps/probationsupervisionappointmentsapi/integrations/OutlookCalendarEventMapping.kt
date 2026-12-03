@@ -3,6 +3,8 @@ package uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integra
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EntityListeners
+import jakarta.persistence.GeneratedValue
+import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
 import jakarta.persistence.Table
 import org.springframework.data.annotation.CreatedDate
@@ -16,7 +18,10 @@ import java.time.Instant
 @EntityListeners(AuditingEntityListener::class)
 class OutlookCalendarEventMapping(
   @Id
-  @Column(nullable = false)
+  @GeneratedValue(strategy = GenerationType.IDENTITY)
+  val id: Long = 0,
+
+  @Column(nullable = false, unique = true)
   val supervisionAppointmentUrn: String,
 
   @Column(nullable = false)
@@ -46,4 +51,6 @@ class OutlookCalendarEventMapping(
   var updatedAt: Instant = Instant.now()
 }
 
-interface OutlookCalendarEventMappingRepository : JpaRepository<OutlookCalendarEventMapping, String>
+interface OutlookCalendarEventMappingRepository : JpaRepository<OutlookCalendarEventMapping, Long> {
+  fun findBySupervisionAppointmentUrn(supervisionAppointmentUrn: String): OutlookCalendarEventMapping?
+}

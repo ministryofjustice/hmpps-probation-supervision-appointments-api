@@ -1,15 +1,19 @@
 package uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.service
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.sentry.Sentry
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.mockito.Mock
+import org.mockito.Mockito.lenient
 import org.mockito.Mockito.mockStatic
 import org.mockito.junit.jupiter.MockitoExtension
 import org.mockito.kotlin.any
@@ -33,6 +37,8 @@ import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controll
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.exception.NotFoundException
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.NotificationMapping
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.NotificationMappingRepository
+import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.OutlookCalendarEventMapping
+import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.OutlookCalendarEventMappingRepository
 import uk.gov.service.notify.NotificationClient
 import uk.gov.service.notify.NotificationClientException
 import uk.gov.service.notify.SendSmsResponse
@@ -53,6 +59,14 @@ class CalendarV2ServiceTest {
 
   @Mock
   private lateinit var smsTemplateResolverService: SmsTemplateResolverService
+
+  @Mock
+  private lateinit var domainEventService: DomainEventService
+
+  @Mock
+  private lateinit var outlookCalendarEventMappingRepository: OutlookCalendarEventMappingRepository
+
+  private val objectMapper = ObjectMapper()
 
   private lateinit var calendarV2Service: CalendarV2Service
 
@@ -76,11 +90,16 @@ class CalendarV2ServiceTest {
 
   @BeforeEach
   fun setup() {
+    lenient().doAnswer { it.getArgument<OutlookCalendarEventMapping>(0) }
+      .whenever(outlookCalendarEventMappingRepository).save(any())
     calendarV2Service = CalendarV2Service(
       notificationMappingRepository,
       notificationClient,
       telemetryService,
       smsTemplateResolverService,
+      domainEventService,
+      outlookCalendarEventMappingRepository,
+      objectMapper,
     )
   }
 
@@ -90,19 +109,34 @@ class CalendarV2ServiceTest {
     val englishNotificationId = stubSms(SmsLanguage.ENGLISH, appointmentTypeCode)
     val welshNotificationId = stubSms(SmsLanguage.WELSH, appointmentTypeCode)
 
-    val result = calendarV2Service.sendEvent(
-      eventRequest.copy(
-        recipients = emptyList(),
-        smsEventRequest = smsEventRequest.copy(includeWelshTranslation = true, appointmentTypeCode = appointmentTypeCode),
-      ),
+    val request = eventRequest.copy(
+      smsEventRequest = smsEventRequest.copy(includeWelshTranslation = true, appointmentTypeCode = appointmentTypeCode),
     )
+
+    val result = calendarV2Service.sendEvent(request)
 
     assertNull(result.id)
     assertEquals(SmsResponse(englishNotificationId, welshNotificationId), result.smsResponse)
+
+    val savedOutlookMapping = argumentCaptor<OutlookCalendarEventMapping>()
+    verify(outlookCalendarEventMappingRepository).save(savedOutlookMapping.capture())
+    with(savedOutlookMapping.firstValue) {
+      assertEquals(request.supervisionAppointmentUrn, supervisionAppointmentUrn)
+      assertEquals(objectMapper.writeValueAsString(request.recipients), recipients)
+      assertEquals(request.subject, subject)
+      assertEquals(request.message, message)
+      assertEquals(request.start.toInstant(), startDateTime)
+      assertEquals(request.durationInMinutes, durationInMinutes)
+      assertFalse(processed)
+    }
+
     verify(smsTemplateResolverService).getNewAppointmentTemplate(SmsLanguage.ENGLISH, appointmentTypeCode)
     verify(smsTemplateResolverService).getNewAppointmentTemplate(SmsLanguage.WELSH, appointmentTypeCode)
     val personalisation = argumentCaptor<Map<String, String>>()
+
     verify(notificationClient, times(2)).sendSms(any(), eq("07700900000"), personalisation.capture(), eq("X123456"))
+    verify(domainEventService).buildAndPublishOutlookCalendarRequest(request)
+
     assertEquals(
       listOf(
         mapOf(
@@ -135,7 +169,7 @@ class CalendarV2ServiceTest {
   }
 
   @Test
-  fun `should track past appointment without sending SMS or creating an Outlook event`() {
+  fun `should track past appointment without sending SMS or publishing an Outlook event`() {
     val pastRequest = eventRequest.copy(start = ZonedDateTime.now().minusDays(1))
 
     val result = calendarV2Service.sendEvent(pastRequest)
@@ -148,17 +182,51 @@ class CalendarV2ServiceTest {
       "AppointmentInThePast",
       mapOf("supervisionAppointmentUrn" to pastRequest.supervisionAppointmentUrn),
     )
-    verifyNoInteractions(notificationClient, notificationMappingRepository)
+    verifyNoInteractions(
+      notificationClient,
+      notificationMappingRepository,
+      domainEventService,
+      outlookCalendarEventMappingRepository,
+    )
   }
 
   @Test
-  fun `should return null SMS response when opted out without creating an Outlook event`() {
-    val result = calendarV2Service.sendEvent(eventRequest.copy(smsEventRequest = smsEventRequest.copy(smsOptIn = false)))
+  fun `should return null SMS response when opted out and still publish Outlook calendar request`() {
+    val optedOutRequest = eventRequest.copy(smsEventRequest = smsEventRequest.copy(smsOptIn = false))
+
+    val result = calendarV2Service.sendEvent(optedOutRequest)
 
     assertNull(result.id)
     assertNull(result.smsResponse)
-    assertEquals(eventRequest.subject, result.subject)
+    assertEquals(optedOutRequest.subject, result.subject)
     verifyNoInteractions(notificationClient, notificationMappingRepository, smsTemplateResolverService)
+    verify(domainEventService).buildAndPublishOutlookCalendarRequest(optedOutRequest)
+  }
+
+  @Test
+  fun `should return null SMS response when SMS details are absent and still publish Outlook calendar request`() {
+    val requestWithoutSms = eventRequest.copy(smsEventRequest = null)
+
+    val result = calendarV2Service.sendEvent(requestWithoutSms)
+
+    assertNull(result.id)
+    assertNull(result.smsResponse)
+    assertEquals(requestWithoutSms.subject, result.subject)
+    verifyNoInteractions(notificationClient, notificationMappingRepository, smsTemplateResolverService)
+    verify(domainEventService).buildAndPublishOutlookCalendarRequest(requestWithoutSms)
+  }
+
+  @Test
+  fun `should propagate exception when Outlook calendar request publication fails`() {
+    val requestWithoutSms = eventRequest.copy(smsEventRequest = null)
+    val exception = RuntimeException("SNS publication failed")
+    doThrow(exception).whenever(domainEventService).buildAndPublishOutlookCalendarRequest(requestWithoutSms)
+
+    val thrown = assertThrows<RuntimeException> {
+      calendarV2Service.sendEvent(requestWithoutSms)
+    }
+
+    assertEquals("SNS publication failed", thrown.message)
   }
 
   @ParameterizedTest
@@ -242,6 +310,7 @@ class CalendarV2ServiceTest {
     assertEquals(smsEventRequest.crn, mapping.crn)
     assertNull(mapping.contactEventPublishedAt)
     verify(notificationMappingRepository, never()).markContactEventPublished(any(), any())
+    verify(domainEventService).buildAndPublishOutlookCalendarRequest(request)
   }
 
   private fun stubSms(language: SmsLanguage, appointmentTypeCode: String): UUID {

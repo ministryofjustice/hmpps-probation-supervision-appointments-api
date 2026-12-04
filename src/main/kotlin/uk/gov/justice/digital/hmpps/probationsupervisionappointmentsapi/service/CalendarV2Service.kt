@@ -1,7 +1,8 @@
 package uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.service
-
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.sentry.Sentry
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.config.SmsLanguage
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controller.model.request.AppointmentType
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controller.model.request.EventRequest
@@ -10,6 +11,8 @@ import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controll
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.controller.model.response.SmsResponse
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.NotificationMapping
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.NotificationMappingRepository
+import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.OutlookCalendarEventMapping
+import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.integrations.OutlookCalendarEventMappingRepository
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.service.SmsUtil.Companion.APPOINTMENT_DATE
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.service.SmsUtil.Companion.APPOINTMENT_TIME
 import uk.gov.justice.digital.hmpps.probationsupervisionappointmentsapi.service.SmsUtil.Companion.APPOINTMENT_TYPE
@@ -26,7 +29,12 @@ class CalendarV2Service(
   private val notificationClient: NotificationClient,
   private val telemetryService: TelemetryService,
   private val templateResolverService: SmsTemplateResolverService,
+  private val domainEventService: DomainEventService,
+  private val outlookCalendarEventMappingRepository: OutlookCalendarEventMappingRepository,
+  private val objectMapper: ObjectMapper,
 ) {
+
+  @Transactional(rollbackFor = [Exception::class])
   fun sendEvent(eventRequest: EventRequest): EventResponse {
     val response = EventResponse(
       id = null,
@@ -44,6 +52,24 @@ class CalendarV2Service(
       return response
     }
 
+    try {
+      outlookCalendarEventMappingRepository.save(
+        OutlookCalendarEventMapping(
+          supervisionAppointmentUrn = eventRequest.supervisionAppointmentUrn,
+          recipients = objectMapper.writeValueAsString(eventRequest.recipients),
+          subject = eventRequest.subject,
+          message = eventRequest.message,
+          startDateTime = eventRequest.start.toInstant(),
+          durationInMinutes = eventRequest.durationInMinutes,
+          processed = false,
+        ),
+      )
+    } catch (e: Exception) {
+      Sentry.captureException(e)
+      throw e
+    }
+
+    domainEventService.buildAndPublishOutlookCalendarRequest(eventRequest)
     val smsResponse = sendSMSNotification(eventRequest)
     return response.copy(smsResponse = smsResponse)
   }

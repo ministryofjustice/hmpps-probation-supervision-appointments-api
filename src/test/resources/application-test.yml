@@ -64,6 +64,12 @@ hmpps.sqs:
       dlqMaxReceiveCount: 1
       subscribeTopicId: hmppseventtopic
       subscribeFilter: '{"eventType":["probation.appointment.sms-status-check-requested"]}'
+    outlookcalendarevent:
+      queueName: ${random.uuid}
+      dlqName: ${random.uuid}
+      dlqMaxReceiveCount: 1
+      subscribeTopicId: hmppseventtopic
+      subscribeFilter: '{"eventType":["probation.appointment.outlook-calendar-reminder"]}'
   topics:
     hmppseventtopic:
       arn: arn:aws:sns:eu-west-2:000000000000:${random.uuid}

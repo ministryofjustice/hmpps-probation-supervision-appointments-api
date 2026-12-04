@@ -1,21 +1,21 @@
 plugins {
   id("uk.gov.justice.hmpps.gradle-spring-boot") version "11.1.2"
-  kotlin("plugin.jpa") version "2.4.21"
-  kotlin("plugin.spring") version "2.4.21"
+  kotlin("plugin.jpa") version "2.5.0"
+  kotlin("plugin.spring") version "2.5.0"
   id("idea")
-  id("io.sentry.jvm.gradle") version "6.27.0"
+  id("io.sentry.jvm.gradle") version "6.28.0"
 }
 
 val hmppsSpringBootStarterVersion = "3.1.0"
 val azureIdentityVersion = "1.19.0"
 val fliptVersion = "1.4.0"
-val sentryVersion = "8.65.1"
+val sentryVersion = "8.67.0"
 val notifyVersion = "6.2.1-RELEASE"
-val microsoftGraphVersion = "6.74.0"
+val microsoftGraphVersion = "6.75.0"
 val wiremockVersion = "3.13.2"
 val swaggerParserVersion = "2.1.49"
 // springdoc 3.2.1+ moves to swagger-core 3, which swagger-parser (used in OpenApiDocsTest) doesn't support yet
-val springdocVersion = "3.2.0"
+val springdocVersion = "3.2.1"
 val httpclient5Version = "5.6.4"
 val sqsVersion = "7.6.0"
 val postgresqlVersion = "42.7.15"
